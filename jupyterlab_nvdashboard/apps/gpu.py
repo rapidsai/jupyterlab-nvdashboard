@@ -118,10 +118,9 @@ class NVLinkThroughputWebSocketHandler(CustomWebSocketHandler):
         ]
         now = time.monotonic()
 
-        # Check if previous throughput is available
-        if self.prev_throughput is not None:
+        # Check if previous throughput is available and elapsed time is positive
+        if self.prev_throughput is not None and (elapsed := now - self.prev_time) > 0:
             # Calculate the change per second since the last request
-            elapsed = now - self.prev_time
             throughput_change = [
                 [
                     (throughput[i][j].value - self.prev_throughput[i][j].value) / elapsed
@@ -130,7 +129,7 @@ class NVLinkThroughputWebSocketHandler(CustomWebSocketHandler):
                 for i in range(len(throughput))
             ]
         else:
-            # If no previous throughput is available, set change to zero
+            # If no previous throughput is available or elapsed time is non-positive, set change to zero
             throughput_change = [[0] * len(throughput[i]) for i in range(len(throughput))]
 
         # Store the current throughput for the next request
