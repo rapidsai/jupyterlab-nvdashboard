@@ -3,7 +3,7 @@
 
 import json
 import pytest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 from jupyterlab_nvdashboard.apps.gpu import (
     GPUUtilizationWebSocketHandler,
@@ -122,3 +122,34 @@ def test_pci_stats_handler(mock_handler, handler_args):
     assert "pci_tx" in data
     assert "pci_rx" in data
     assert "max_rxtx_tp" in data
+
+
+class _NotSupportedError(Exception):
+    pass
+
+
+@pytest.mark.parametrize("total", [0, None, _NotSupportedError])
+def test_gpu_memory_handlers_fall_back_to_host_memory(mock_handler, handler_args, monkeypatch, total):
+    """Devices without dedicated memory (e.g. integrated GPUs) report host memory instead."""
+    module = "jupyterlab_nvdashboard.apps.gpu"
+    device = MagicMock()
+    if total is _NotSupportedError:
+        type(device).memory_info = PropertyMock(side_effect=_NotSupportedError)
+    else:
+        device.memory_info.total = total
+        device.memory_info.used = total
+    device.utilization.gpu = 10
+    monkeypatch.setattr(f"{module}.system", MagicMock(NotSupportedError=_NotSupportedError))
+    monkeypatch.setattr(f"{module}.gpus", [device])
+    monkeypatch.setattr(f"{module}.pci_gen", None)
+    monkeypatch.setattr("psutil.virtual_memory", MagicMock(return_value=MagicMock(used=4, total=16)))
+
+    GPUUsageWebSocketHandler(*handler_args).send_data()
+    data = json.loads(mock_handler.call_args[0][0])
+    assert data["memory_usage"] == [4]
+    assert data["total_memory"] == [16]
+
+    GPUResourceWebSocketHandler(*handler_args).send_data()
+    data = json.loads(mock_handler.call_args[0][0])
+    assert data["gpu_memory_total"] == 25.0
+    assert data["gpu_memory_individual"] == [4]

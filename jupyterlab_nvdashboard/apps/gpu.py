@@ -3,6 +3,7 @@
 
 import json
 from jupyterlab_nvdashboard.apps.utils import CustomWebSocketHandler
+import psutil
 import time
 
 from cuda.core import system
@@ -43,6 +44,22 @@ except (IndexError, system.NotSupportedError):
     pci_gen = None
 
 
+def get_memory_info(device):
+    """Return (used, total) memory in bytes for a device.
+
+    Devices without dedicated memory (e.g. integrated GPUs sharing system
+    memory) report a total of 0 or None, so report host memory instead.
+    """
+    try:
+        info = device.memory_info
+        if info.total:
+            return info.used, info.total
+    except system.NotSupportedError:
+        pass
+    host = psutil.virtual_memory()
+    return host.used, host.total
+
+
 class GPUUtilizationWebSocketHandler(CustomWebSocketHandler):
     def send_data(self):
         gpu_utilization = [gpu.utilization.gpu for gpu in gpus]
@@ -51,9 +68,9 @@ class GPUUtilizationWebSocketHandler(CustomWebSocketHandler):
 
 class GPUUsageWebSocketHandler(CustomWebSocketHandler):
     def send_data(self):
-        memory_usage = [device.memory_info.used for device in gpus]
-
-        total_memory = [device.memory_info.total for device in gpus]
+        memory_info = [get_memory_info(device) for device in gpus]
+        memory_usage = [used for used, _ in memory_info]
+        total_memory = [total for _, total in memory_info]
 
         self.write_message(json.dumps({"memory_usage": memory_usage, "total_memory": total_memory}))
 
@@ -70,12 +87,11 @@ class GPUResourceWebSocketHandler(CustomWebSocketHandler):
             "gpu_memory_individual": [],
             "gpu_utilization_individual": [],
         }
-        memory_list = [device.memory_info.total / (1024 * 1024) for device in gpus]
-        gpu_mem_sum = sum(memory_list)
+        memory_info = [get_memory_info(device) for device in gpus]
+        gpu_mem_sum = sum(total for _, total in memory_info) / (1024 * 1024)
 
-        for device in gpus:
+        for device, (mem, _) in zip(gpus, memory_info, strict=True):
             gpu = device.utilization.gpu
-            mem = device.memory_info.used
             stats["gpu_utilization_total"] += gpu
             stats["gpu_memory_total"] += mem / (1024 * 1024)
 
